@@ -365,6 +365,9 @@ function flushPendingAppendsImplInner(d: any): boolean {
       // staging (zero-copy) instead of dual-packing into any /
       // growing any every frame.
       const useStagingThinPath = canUseFastPath;
+      // Before prepare, the store may still contain a previous series at this index.
+      // A staging view already aliases the store (e.g. another flush before render).
+      let needsSeed = canUseFastPath && kind === 'unknown' && !d.isStagingRingView(rawForAppend);
 
       // setOption rewrite may store a raw DataPoint[] ref — promote before mutate
       // (unless thin path will replace the slot with a staging view).
@@ -385,7 +388,9 @@ function flushPendingAppendsImplInner(d: any): boolean {
 
         // prevLen for d.planMaxPointsWindow: staging view / ring / linear / DataStore.
         let prevLen = 0;
-        if (d.isStagingRingView(raw)) {
+        if (needsSeed) {
+          prevLen = d.getPointCount(rawForAppend);
+        } else if (d.isStagingRingView(raw)) {
           prevLen = raw.count;
         } else if (d.isRingXYColumns(raw)) {
           prevLen = raw.count;
@@ -406,7 +411,16 @@ function flushPendingAppendsImplInner(d: any): boolean {
           try {
             // Pass CartesianSeriesData directly to DataStore (avoids per-point allocations).
             // Shared d.planMaxPointsWindow policy keeps GPU length in sync with columns below.
-            d.dataStore.appendSeries(seriesIndex, cartesianData, appendGpuOptions);
+            if (needsSeed) {
+              d.dataStore.setSeries(seriesIndex, rawForAppend, {
+                xOffset: d.currentOptions.xAxis.type === 'time' ? 'firstRetained' : 0,
+                skipContentHash: true,
+                initialAppend: { data: cartesianData, maxPoints },
+              });
+              needsSeed = false;
+            } else {
+              d.dataStore.appendSeries(seriesIndex, cartesianData, appendGpuOptions);
+            }
             d.appendedGpuThisFrame.add(seriesIndex);
             if (effectiveMaxPoints == null) {
               try {

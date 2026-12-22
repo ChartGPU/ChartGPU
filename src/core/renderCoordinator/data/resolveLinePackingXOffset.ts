@@ -8,12 +8,12 @@
  * @internal
  */
 
-import { getPointCount, getX, isStagingRingView, type CoordinatorCartesianData } from '../../../data/cartesianData';
+import { firstFiniteX, isStagingRingView, type CoordinatorCartesianData } from '../../../data/cartesianData';
 import type { DataStore } from '../../../data/createDataStore';
 
 type ResolveLinePackingXOffsetInput = {
   readonly data: CoordinatorCartesianData;
-  readonly dataStore: Pick<DataStore, 'getSeriesXOffset'>;
+  readonly dataStore: Pick<DataStore, 'getSeriesXOffset'> | null;
   readonly seriesIndex: number;
   readonly xAxisType: string | undefined;
 };
@@ -36,24 +36,13 @@ export function resolveLinePackingXOffset(input: ResolveLinePackingXOffsetInput)
     return { packingXOffset: o, xOffset: o };
   }
 
-  const domainFirstX = (() => {
-    const count = getPointCount(data);
-    for (let k = 0; k < count; k++) {
-      const x = getX(data, k);
-      if (Number.isFinite(x)) return x;
-    }
-    return 0;
-  })();
-
   let storeOffset: number | null = null;
   try {
-    storeOffset = dataStore.getSeriesXOffset(seriesIndex);
+    storeOffset = dataStore?.getSeriesXOffset(seriesIndex) ?? null;
   } catch {
     storeOffset = null;
   }
 
-  const packingXOffset = storeOffset ?? domainFirstX;
-  // Prefer store origin when series already exists (append / setSeries skip).
-  const xOffset = storeOffset ?? packingXOffset;
-  return { packingXOffset, xOffset };
+  const xOffset = storeOffset ?? firstFiniteX(data) ?? 0;
+  return { packingXOffset: xOffset, xOffset };
 }

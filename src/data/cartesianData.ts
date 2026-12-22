@@ -456,6 +456,15 @@ export function getPointCount(data: CoordinatorCartesianData): number {
   return data.length;
 }
 
+export function firstFiniteX(data: CoordinatorCartesianData, start = 0): number | undefined {
+  const count = getPointCount(data);
+  for (let k = start; k < count; k++) {
+    const x = getX(data, k);
+    if (Number.isFinite(x)) return x;
+  }
+  return undefined;
+}
+
 /**
  * Returns the x-coordinate of the point at index i.
  * Returns NaN if the point is undefined, null, or non-object (for DataPoint[] format).

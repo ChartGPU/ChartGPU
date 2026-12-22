@@ -208,6 +208,17 @@ export function prepareSeries(renderers: SeriesRenderers, context: SeriesPrepare
   // zoomState kept on context for callers; sampling:none no longer needs full-span (1.6).
   void context.zoomState;
 
+  const linePacking = (seriesIndex: number, data: CartesianSeriesData) => {
+    // A replacement can reuse the old GPU allocation, but not its time origin.
+    const unprepared = gpuSeriesKindByIndex[seriesIndex] === 'unknown' && !appendedGpuThisFrame.has(seriesIndex);
+    return resolveLinePackingXOffset({
+      data,
+      dataStore: unprepared ? null : dataStore,
+      seriesIndex,
+      xAxisType: currentOptions.xAxis.type,
+    });
+  };
+
   // Helper: get the y-scale for a series by its yAxis binding
   const getYScale = (s: ResolvedSeriesConfig): LinearScale => {
     const axisId = (s as any).yAxis || 'y';
@@ -424,12 +435,7 @@ export function prepareSeries(renderers: SeriesRenderers, context: SeriesPrepare
           gpuSeriesKindByIndex[i] = 'other';
           break;
         }
-        const { packingXOffset, xOffset } = resolveLinePackingXOffset({
-          data: areaData,
-          dataStore,
-          seriesIndex: i,
-          xAxisType: currentOptions.xAxis.type,
-        });
+        const { packingXOffset, xOffset } = linePacking(i, areaData);
         // C1: connectNulls may filter N; never skip setSeries / never bind modular raw.
         const areaConnectNulls = !!s.connectNulls;
         if (!appendedGpuThisFrame.has(i) || areaConnectNulls) {
@@ -517,12 +523,7 @@ export function prepareSeries(renderers: SeriesRenderers, context: SeriesPrepare
             yBottom = stacked.yBottom;
             yTop = stacked.yTop;
           }
-          const { packingXOffset, xOffset } = resolveLinePackingXOffset({
-            data: strokeData,
-            dataStore,
-            seriesIndex: i,
-            xAxisType: currentOptions.xAxis.type,
-          });
+          const { packingXOffset, xOffset } = linePacking(i, strokeData);
           // Stroke needs GPU buffer of yTop for line renderer; still not ranged-appendable.
           if (!appendedGpuThisFrame.has(i)) {
             setSeriesIfChanged(i, strokeData, { xOffset: packingXOffset });
@@ -584,12 +585,7 @@ export function prepareSeries(renderers: SeriesRenderers, context: SeriesPrepare
           // alias, append this frame, or existing series), use DataStore's fixed
           // origin — after FIFO drops the original oldest, chronological getX(0)
           // is a newer timestamp and must NOT be used as the line affine offset.
-          const { packingXOffset, xOffset } = resolveLinePackingXOffset({
-            data: rawDataForGpu,
-            dataStore,
-            seriesIndex: i,
-            xAxisType: currentOptions.xAxis.type,
-          });
+          const { packingXOffset, xOffset } = linePacking(i, rawDataForGpu);
 
           if (!appendedGpuThisFrame.has(i)) {
             setSeriesIfChanged(i, rawDataForGpu, { xOffset: packingXOffset });
@@ -815,12 +811,7 @@ export function prepareSeries(renderers: SeriesRenderers, context: SeriesPrepare
               connectNullsActive
             ).cartesian
           : (filteredUpload as CartesianSeriesData);
-        const { packingXOffset, xOffset } = resolveLinePackingXOffset({
-          data: uploadData,
-          dataStore,
-          seriesIndex: i,
-          xAxisType: currentOptions.xAxis.type,
-        });
+        const { packingXOffset, xOffset } = linePacking(i, uploadData);
         if (!appendedGpuThisFrame.has(i) || nonRawUpload) {
           setSeriesIfChanged(i, uploadData, { xOffset: packingXOffset });
         }

@@ -1,8 +1,13 @@
 import type { CartesianSeriesData } from '../config/types';
 import { trackBuffer, untrackBuffer } from '../core/gpu/bufferAllocationTracker';
 import { destroyBufferAfterSubmit, flushDeviceSubmit } from '../core/gpu/submitBatcher';
-import { getPointCount, packXYInto } from './cartesianData';
-import { maxPointsPeakRetention, normalizeMaxPoints, planMaxPointsWindow } from './maxPointsWindow';
+import { firstFiniteX, getPointCount, packXYInto } from './cartesianData';
+import {
+  maxPointsPeakRetention,
+  normalizeMaxPoints,
+  planMaxPointsWindow,
+  resolveEffectiveMaxPointsForAppend,
+} from './maxPointsWindow';
 import { isYOnlyRewriteAgainstStaging, packYOnlyInto } from './seriesRewriteDetect';
 
 /**
@@ -43,20 +48,16 @@ export type SeriesRingLayout = Readonly<{
   capacity: number;
 }>;
 
+type SetSeriesOptions = Readonly<{
+  xOffset?: number | 'firstRetained';
+  /** Skip the O(N) content hash on a known rewrite. Decimation still gets a new stamp. */
+  skipContentHash?: boolean;
+  /** A batch queued before the seed has been uploaded. Pack both in one pass. */
+  initialAppend?: { data: CartesianSeriesData; maxPoints?: number };
+}>;
+
 export interface DataStore {
-  setSeries(
-    index: number,
-    data: CartesianSeriesData,
-    options?: Readonly<{
-      xOffset?: number;
-      /**
-       * When true, skip the O(N) FNV content hash after packing (issue 2.6).
-       * Coordinator already decided content changed (e.g. cache miss, y-only).
-       * contentVersion for decimation still updates via a cheap stamp.
-       */
-      skipContentHash?: boolean;
-    }>
-  ): void;
+  setSeries(index: number, data: CartesianSeriesData, options?: SetSeriesOptions): void;
   /**
    * Appends new points to an existing series without re-uploading the entire buffer when possible.
    *
@@ -584,85 +585,32 @@ export function createDataStore(device: GPUDevice): DataStore {
     return hashFloat32ArrayBits(packedView);
   };
 
-  /**
-   * First ingest when no series entry exists yet and `maxPoints` is set
-   * (empty create → `appendData(..., { maxPoints })`).
-   * One-shot allocate at exact ring capacity, single pack + writeBuffer.
-   * Caller must pass a valid `maxPoints` (appendSeries gates unbounded cold throw).
-   */
-  const seedSeriesCold = (
-    index: number,
-    newPoints: CartesianSeriesData,
-    options?: Readonly<{ maxPoints?: number }>
-  ): void => {
-    const newPointCount = getPointCount(newPoints);
-    if (newPointCount === 0) return;
-
-    const maxPoints = normalizeMaxPoints(options?.maxPoints);
-    // Defensive: appendSeries only invokes this when maxPoints is set.
-    if (maxPoints == null) {
-      throw new Error(`Series ${index} has no data. Call setSeries(${index}, data) first.`);
-    }
-    const plan = planMaxPointsWindow(0, newPointCount, maxPoints);
-    const nextPointCount = plan.nextCount;
-    const newSrcOffset = plan.newSrcOffset;
-    const keepNewCount = plan.keepNewCount;
-    const ringCapacity = plan.ringCapacity;
-
-    // Exact ring capacity (no 2× multi-M headroom — that blew 128 MiB binding on 10M).
-    const reservePoints = Math.max(nextPointCount, maxPointsPeakRetention(ringCapacity));
-    const requiredBytes = roundUpToMultipleOf4(reservePoints * 2 * 4);
-    const targetBytes = Math.max(MIN_BUFFER_BYTES, requiredBytes);
-    const maxBufferSize = device.limits.maxBufferSize;
-    const maxStorageBinding = device.limits.maxStorageBufferBindingSize;
-    const hardCap = Math.min(maxBufferSize, maxStorageBinding);
-    if (targetBytes > hardCap) {
-      throw new Error(
-        `DataStore.appendSeries(${index}): required buffer size ${targetBytes} exceeds ` +
-          `min(maxBufferSize=${maxBufferSize}, maxStorageBufferBindingSize=${maxStorageBinding}).`
-      );
-    }
-
-    const capacityBytes = clampSeriesCapacityBytes(targetBytes, targetBytes, maxBufferSize, maxStorageBinding);
-    const buffer = device.createBuffer({
-      size: capacityBytes,
-      usage: seriesBufferUsage(),
-    });
-    trackBuffer(device, buffer, capacityBytes);
-    const stagingBuffer = new Float32Array(capacityBytes / 4);
-    const xOffset = 0;
-
-    if (keepNewCount > 0) {
-      packXYInto(stagingBuffer, 0, newPoints, newSrcOffset, keepNewCount, xOffset);
-    }
-    writeFullPointsToGpu(device, buffer, stagingBuffer, nextPointCount);
-
-    const packedView = nextPointCount > 0 ? stagingBuffer.subarray(0, nextPointCount * 2) : new Float32Array(0);
-    // True cold first write: absolute multi‑M stamp (no existing.hash32).
-    const hash32 = contentHashForPackedWindow(packedView, nextPointCount, keepNewCount, plan.dropPrevCount, null);
-
-    series.set(index, {
-      buffer,
-      capacityBytes,
-      pointCount: nextPointCount,
-      hash32,
-      xOffset,
-      stagingBuffer,
-      ringStart: 0,
-      ringCapacityPoints: ringCapacity > 0 ? ringCapacity : 0,
-    });
-  };
-
   const setSeries = (
     index: number,
     data: CartesianSeriesData,
-    options?: Readonly<{ xOffset?: number; skipContentHash?: boolean }>
+    options?: SetSeriesOptions
   ): void => {
     assertNotDisposed();
 
-    const xOffset = options?.xOffset ?? 0;
-    const pointCount = getPointCount(data);
-    const requiredBytes = roundUpToMultipleOf4(pointCount * 2 * 4);
+    const seedCount = getPointCount(data);
+    const append = options?.initialAppend;
+    const batchCount = append ? getPointCount(append.data) : 0;
+    const plan = append && batchCount > 0
+      ? planMaxPointsWindow(
+          seedCount,
+          batchCount,
+          append.maxPoints ?? resolveEffectiveMaxPointsForAppend(undefined, seedCount, batchCount, device.limits)
+        )
+      : null;
+    // Anchor time packing after FIFO clipping. A discarded prefix may be far
+    // enough from the retained window to collapse adjacent timestamps in f32.
+    const xOffset = options?.xOffset === 'firstRetained'
+      ? firstFiniteX(data, plan?.dropPrevCount) ??
+        (append && firstFiniteX(append.data, plan?.newSrcOffset)) ?? 0
+      : options?.xOffset ?? 0;
+    const pointCount = plan?.nextCount ?? seedCount;
+    const ringCapacity = plan?.ringCapacity ?? 0;
+    const requiredBytes = roundUpToMultipleOf4((ringCapacity || pointCount) * 2 * 4);
     const targetBytes = Math.max(MIN_BUFFER_BYTES, requiredBytes);
 
     const existing = series.get(index);
@@ -694,8 +642,9 @@ export function createDataStore(device: GPUDevice): DataStore {
       // on appendSeries (2× pad / 2M-point cap). Multi-M also uses 2× and is
       // always clamped to maxStorageBufferBindingSize (10M seed 2× → 256MB would
       // fail bind-group validation on 128 MiB devices).
-      let desired = grownCapacityBytes;
-      if (pointCount >= 10_000) {
+      // A fixed FIFO already reserves its peak size; avoid geometric headroom.
+      let desired = ringCapacity ? targetBytes : grownCapacityBytes;
+      if (!ringCapacity && pointCount >= 10_000) {
         const SET_SERIES_HEADROOM_MULT = 2;
         const headroom = nextPow2(targetBytes * SET_SERIES_HEADROOM_MULT);
         desired = Math.max(desired, headroom);
@@ -723,6 +672,7 @@ export function createDataStore(device: GPUDevice): DataStore {
     // staging (CPU) + GPU y-lane compute (Track C). Must NOT fire for Brownian
     // xy where x also changes. Linear layout only (no modular ring).
     const yOnly =
+      !plan &&
       existing != null &&
       existing.pointCount === pointCount &&
       existing.xOffset === xOffset &&
@@ -732,7 +682,11 @@ export function createDataStore(device: GPUDevice): DataStore {
       isYOnlyRewriteAgainstStaging(data, existing.stagingBuffer, existing.pointCount, existing.xOffset);
 
     let yOnlyChanged = false;
-    if (yOnly) {
+    if (plan && append) {
+      const retained = seedCount - plan.dropPrevCount;
+      if (retained > 0) packXYInto(stagingBuffer, 0, data, plan.dropPrevCount, retained, xOffset);
+      packXYInto(stagingBuffer, retained * 2, append.data, plan.newSrcOffset, plan.keepNewCount, xOffset);
+    } else if (yOnly) {
       yOnlyChanged = packYOnlyInto(stagingBuffer, data, pointCount);
       if (!yOnlyChanged) {
         // x matched and every y is identical — no GPU work.
@@ -758,6 +712,7 @@ export function createDataStore(device: GPUDevice): DataStore {
     }
 
     const unchanged =
+      !plan &&
       !skipHash &&
       existing &&
       existing.pointCount === pointCount &&
@@ -785,7 +740,7 @@ export function createDataStore(device: GPUDevice): DataStore {
       xOffset,
       stagingBuffer,
       ringStart: 0,
-      ringCapacityPoints: 0,
+      ringCapacityPoints: ringCapacity,
     });
   };
 
@@ -799,12 +754,11 @@ export function createDataStore(device: GPUDevice): DataStore {
     if (newPointCount === 0) return;
 
     // Cold seed: empty chart → first appendData with maxPoints (G7 FIFO idiomatic path).
-    // Without maxPoints, still require setSeries first so appendFlush can dual-pack
-    // series seed data + this batch (unbounded cold append of only newPoints would
-    // drop prior setOption raw that is not yet GPU-resident).
+    // Only an explicitly bounded cold append may assume an empty seed.
+    // The coordinator passes pending seed data directly to setSeries.
     if (!series.has(index)) {
       if (normalizeMaxPoints(options?.maxPoints) != null) {
-        seedSeriesCold(index, newPoints, options);
+        setSeries(index, [], { initialAppend: { data: newPoints, maxPoints: options?.maxPoints } });
         return;
       }
       throw new Error(`Series ${index} has no data. Call setSeries(${index}, data) first.`);
