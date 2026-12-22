@@ -2993,6 +2993,10 @@ export function createRenderCoordinator(
       heatmapDomainByIndex[i] = null;
     }
 
+    // An external renderer may have flushed an old append without drawing it.
+    // Its upload cannot satisfy a replacement or a different sampling layout.
+    if (likelyDataChanged || needsBaselineResample) appendedGpuThisFrame.clear();
+
     if (likelyDataChanged) {
       // Series data or structure changed — full reset of runtime data state.
       runtimeBaseSeries = resolvedOptions.series;

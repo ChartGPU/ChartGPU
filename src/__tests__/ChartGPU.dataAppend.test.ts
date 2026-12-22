@@ -1353,6 +1353,101 @@ describe('ChartGPU - appendData maxPoints (FIFO)', () => {
     await chart.dispose();
   });
 
+  describe('external rendering with pending data', () => {
+    const fifo = { maxPoints: 100 };
+    const points = (start: number, count = 100) => ({
+      x: Float64Array.from({ length: count }, (_, i) => start + i),
+      y: Float32Array.from({ length: count }, (_, i) => -(start + i)),
+    });
+    const options = (start: number, type: 'value' | 'time' = 'value'): ChartGPUOptions => ({
+      renderMode: 'external',
+      animation: false,
+      tooltip: { show: false },
+      xAxis: { type },
+      series: [{ type: 'line', sampling: 'none', data: points(start) }],
+    });
+
+    // Inspect XY bytes handed to WebGPU, not the independent hit-test store.
+    const fullUpload = (device: GPUDevice) => {
+      const writes = vi.mocked(device.queue.writeBuffer).mock.calls;
+      const uploads = writes.filter(
+        ([, offset, data, , size]) => offset === 0 && data instanceof ArrayBuffer && size === fifo.maxPoints * 8
+      );
+      expect(uploads).toHaveLength(1);
+      const [buffer, , data, offset] = uploads[0]!;
+      expect(writes.filter(([target]) => target === buffer)).toHaveLength(1);
+      return { buffer, xy: new Float32Array(data as ArrayBuffer, offset, fifo.maxPoints * 2) };
+    };
+
+    it.each(['cold', 'replacement', 'flushed before replacement'])(
+      'uploads the current seed when streaming (%s)',
+      async (scenario) => {
+        const device = createMockDevice();
+        const chart = await ChartGPU.create(mockContainer, options(scenario === 'cold' ? 500 : 0), {
+          adapter: createMockAdapter(),
+          device,
+        });
+        const writes = vi.mocked(device.queue.writeBuffer);
+        const renderFirst = scenario === 'flushed before replacement';
+        try {
+          if (scenario !== 'cold') {
+            chart.renderFrame();
+            chart.appendData(0, points(100, 10), fifo);
+            chart.renderFrame();
+            if (renderFirst) {
+              // A hidden chart can flush appends while external rendering is paused.
+              chart.appendData(0, points(110, 10), fifo);
+              await flushMockRaf();
+            }
+          }
+          writes.mockClear();
+          if (scenario !== 'cold') chart.setOption(options(500));
+          if (!renderFirst) chart.appendData(0, points(600, 10), fifo);
+          chart.renderFrame();
+
+          const start = renderFirst ? 500 : 510;
+          const { buffer, xy } = fullUpload(device);
+          for (let i = 0; i < 100; i++) {
+            expect(xy[i * 2]).toBe(start + i);
+            expect(xy[i * 2 + 1]).toBe(-(start + i));
+          }
+
+          writes.mockClear();
+          chart.appendData(0, points(start + 100, 10), fifo);
+          chart.renderFrame();
+          const nextWrites = writes.mock.calls.filter(([target]) => target === buffer);
+          expect(nextWrites.reduce((sum, call) => sum + Number(call[4]), 0)).toBe(10 * 8);
+        } finally {
+          await chart.dispose();
+        }
+      }
+    );
+
+    it.each(['render first', 'append first'])('packs time relative to retained data (%s)', async (order) => {
+      const device = createMockDevice();
+      const chart = await ChartGPU.create(mockContainer, options(0, 'time'), { adapter: createMockAdapter(), device });
+      try {
+        chart.renderFrame();
+        vi.mocked(device.queue.writeBuffer).mockClear();
+        const epoch = 1_700_000_000_000;
+        if (order === 'render first') {
+          chart.setOption(options(epoch, 'time'));
+        } else {
+          chart.setOption(options(100, 'time'));
+          // FIFO drops both the seed and the first timestamp of this batch.
+          const batch = points(epoch);
+          chart.appendData(0, { x: [200, ...batch.x], y: [0, ...batch.y] }, fifo);
+        }
+        chart.renderFrame();
+        const { xy } = fullUpload(device);
+        expect(xy[2] - xy[0]).toBe(1);
+        expect(xy[198] - xy[0]).toBe(99);
+      } finally {
+        await chart.dispose();
+      }
+    });
+  });
+
   it('cold seed: empty series → append full N with maxPoints N (G7 idiomatic FIFO)', async () => {
     // Suite path: create empty styles, seed via appendData + maxPoints (no setOption data).
     // Domain must be the full seed batch; subsequent wrap drops oldest.
