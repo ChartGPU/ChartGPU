@@ -132,7 +132,7 @@ series: [{
 
 ### LineSeriesConfig
 
-- **`lineStyle?: { width?, opacity?, color? }`** (default width 2). **`areaStyle?`** for fill under line. Color precedence: `lineStyle.color` → `series.color` → palette.
+- **`lineStyle?: { width?, opacity?, color? }`** (width in CSS pixels, default 2). **`areaStyle?`** for fill under line. Color precedence: `lineStyle.color` → `series.color` → palette.
 - **`stack?: string`**: stack group id for **mountain fill composition** (multi-series stacked area). Non-empty + `areaStyle` → this series stacks with peers sharing the same id **and the same `yAxis`**. Stroke-only lines (no `areaStyle`) ignore `stack` for fill (dev warning once). Same string semantics as bar `stack`. Series array order within the stack = **bottom → top**. Omitted / empty / whitespace → unstacked single-series mountain (suite group 8 path).
 - **`step?: boolean | StepMode`**: connect samples with **stairs** instead of diagonals (digital / step connection). Applies to stroke **and** mountain fill when `areaStyle` is set. **`true` ≡ `'after'`**. Modes:
   | Mode | Geometry (consecutive samples \(P_i\), \(P_{i+1}\)) |

@@ -217,23 +217,14 @@ fn vsMain(
 
 @fragment
 fn fsMain(in : VSOut) -> @location(0) vec4<f32> {
-  let totalExtent = in.widthDevice + 2.0 * AA_PADDING;
-  let edgeDist = min(in.acrossDevice, totalExtent - in.acrossDevice);
-
-  // Smooth step from 0 to AA zone for anti-aliased edges.
   let aa = max(fwidth(in.acrossDevice), 1e-3) * 1.25;
-  let edgeCoverage = smoothstep(0.0, aa, edgeDist);
+  let halfAA = 0.5 * aa;
+  let fromLeftEdge = in.acrossDevice - AA_PADDING;
 
-  // Also fade out in the AA_PADDING region (beyond the nominal half-width).
-  // The padding zone is [0, AA_PADDING] at each edge.
-  // Distance from the nominal edge = edgeDist - AA_PADDING (negative means inside).
-  // Actually, remap: the nominal line occupies [AA_PADDING, AA_PADDING + widthDevice].
-  let nominalDist = min(in.acrossDevice - AA_PADDING, (AA_PADDING + in.widthDevice) - in.acrossDevice);
-  let paddingCoverage = smoothstep(0.0, aa, nominalDist);
-
-  // Combine: paddingCoverage handles the SDF fade, edgeCoverage handles the outer trim.
-  // For thin lines (< 1 device px), paddingCoverage alone provides the desired fade.
-  let coverage = min(edgeCoverage, paddingCoverage);
+  // Center the AA transitions on the nominal edges, within the padded quad.
+  // Subtract the ramps to preserve coverage even when they overlap on thin lines.
+  let coverage = smoothstep(-halfAA, halfAA, fromLeftEdge)
+    - smoothstep(-halfAA, halfAA, fromLeftEdge - in.widthDevice);
 
   var color = fsUniforms.color;
   color = vec4<f32>(color.rgb, color.a * coverage);
