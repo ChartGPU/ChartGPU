@@ -23,6 +23,8 @@ Annotations are visual overlays that can be:
 - **Programmatically managed** with full undo/redo support
 - **Exported and imported** as JSON for persistence
 
+See the [time-axis annotation zoom example](../../examples/time-annotation-zoom/) for a point marker on a two-year time series under deep zoom.
+
 **Key capabilities:**
 - Vertical lines (lineX), horizontal lines (lineY), text notes, point markers, filled vertical bands (bandX)
 - Two coordinate systems: data-space (tracks with zoom/pan) and plot-space (pinned HUD-style)

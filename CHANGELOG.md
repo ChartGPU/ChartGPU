@@ -55,6 +55,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Performance metrics memory reporting** - `getPerformanceMetrics().memory` no longer returns hardcoded zeros. `used` / `peak` / `allocated` now count the GPU buffers ChartGPU allocates through its tracked paths (DataStore series and y-channel buffers, uniform buffers, stream-buffer slots), keyed per `GPUDevice`; `used` decreases when tracked series/stream buffers are destroyed and `peak` keeps the high-water mark. Renderer uniform buffers remain counted after renderer dispose, and buffers the renderers create directly on the device plus textures are not tracked, so the values are estimates of GPU memory use, not device totals. `gpuTiming.gpuTime` remains `0` with `enabled: false` — GPU timestamp-query is not implemented; check `getPerformanceCapabilities().gpuTimingSupported`. Docs: `docs/api/options.md` Performance Metrics Types.
+- **Packed time-axis alignment under deep zoom** — derive the linear X affine slope from the domain and range spans instead of subtracting projected unit samples at a distant packing origin. This avoids amplified cancellation error that can shift series relative to data-space annotations.
 
 ## [0.2.5] - 2026-02-10
 

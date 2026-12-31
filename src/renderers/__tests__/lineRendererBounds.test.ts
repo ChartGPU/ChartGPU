@@ -153,7 +153,7 @@ describe('createLineRenderer bounds (P2-5)', () => {
     renderer.dispose();
   });
 
-  it('samples scale affine only near packing origin / y (0,1) (not per-point)', () => {
+  it('computes scale affine at the packing origin and y (0,1) (not per-point)', () => {
     const device = createMockDevice();
     const renderer = createLineRenderer(device);
     const data: DataPoint[] = Array.from({ length: 10_000 }, (_, i) => [i, i]);
@@ -179,11 +179,9 @@ describe('createLineRenderer bounds (P2-5)', () => {
 
     renderer.prepare(series, dataBuffer, xScale, yScale, xOffset, 2, 1280, 720);
 
-    // X: packing origin + unit probe; Y: (0,1). Four scale() calls total — not O(n).
-    expect(xScaleSpy.mock.calls.map((c) => c[0])).toEqual([xOffset, xOffset + 1]);
+    // The affine must stay O(1), not sample each of the 10,000 points.
+    expect(xScaleSpy.mock.calls.map((c) => c[0])).toEqual([xOffset]);
     expect(yScaleSpy.mock.calls.map((c) => c[0])).toEqual([0, 1]);
-    expect(xScaleSpy).toHaveBeenCalledTimes(2);
-    expect(yScaleSpy).toHaveBeenCalledTimes(2);
 
     xScaleSpy.mockRestore();
     yScaleSpy.mockRestore();
@@ -243,9 +241,40 @@ describe('createLineRenderer bounds (P2-5)', () => {
     renderer.dispose();
   });
 
+  it('keeps packed epoch-ms line vertices aligned with the visible scale on deep zoom', () => {
+    const device = createMockDevice();
+    const writeUniform = writeUniformBuffer as ReturnType<typeof vi.fn>;
+    writeUniform.mockClear();
+    const renderer = createLineRenderer(device);
+    const origin = Date.UTC(2024, 0, 1);
+    const total = 730 * 86_400_000;
+    const center = origin + total * 0.75;
+    const span = total * 0.0001;
+    const series = makeSeries([
+      [origin, 0],
+      [center, 1],
+      [origin + total, 0],
+    ]);
+    const xScale = createLinearScale()
+      .domain(center - span / 2, center + span / 2)
+      .range(-1 + (2 * 60) / 900, 1 - (2 * 60) / 900);
+    const yScale = createLinearScale().domain(0, 1).range(-1, 1);
+    const dataBuffer = { label: 'data' } as GPUBuffer;
+    renderer.prepare(series, dataBuffer, xScale, yScale, origin, 1, 900, 520);
+
+    const vsCall = writeUniform.mock.calls.find((c) => c[2] instanceof ArrayBuffer && c[2].byteLength === 112)!;
+    const matrix = new Float32Array(vsCall[2] as ArrayBuffer);
+    const packed = Math.fround(center - origin);
+    // Apply the uploaded affine with float32 rounding, then compare in CSS pixels.
+    const gpuClip = Math.fround(Math.fround(matrix[0]! * packed) + matrix[12]!);
+    const drift = (Math.abs(gpuClip - xScale.scale(center)) * 900) / 2;
+    expect(drift).toBeLessThan(1);
+    renderer.dispose();
+  });
+
   it('structurally does not import bounds scan into prepare path', async () => {
     // Source-level regression: prepare path must stay on packed-origin X affine + y (0,1).
-    // X samples near packing origin (epoch-ms safe); never fold bx+ax*xOffset from (0,1).
+    // X uses the packing origin directly; never fold bx+ax*xOffset from (0,1).
     const fs = await import('node:fs');
     const path = await import('node:path');
     const src = fs.readFileSync(path.resolve(__dirname, '../createLineRenderer.ts'), 'utf8');

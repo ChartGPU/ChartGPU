@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Time-axis annotation zoom - ChartGPU</title>
+  <style>
+    body { margin: 16px; font: 15px system-ui, sans-serif; color: #222; background: #fff; }
+    #chart { width: 100%; max-width: 900px; height: 520px; position: relative; }
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    button { padding: 6px 12px; cursor: pointer; }
+    #status { font-variant-numeric: tabular-nums; }
+  </style>
+</head>
+<body>
+  <a href="../index.html">← Examples</a>
+  <h1>Time-axis annotation zoom</h1>
+  <p>Three synthetic, two-year time series with gaps. The purple marker should stay on the cyan vertical segment while zooming.</p>
+  <div class="controls">
+    <button id="full" disabled>Full range</button>
+    <button id="close" disabled>Zoom around point</button>
+    <span>Or scroll to zoom around the marker.</span>
+  </div>
+  <div id="chart"></div>
+  <p id="status" role="status">Initializing WebGPU…</p>
+  <script type="module" src="./main.ts"></script>
+</body>
+</html>

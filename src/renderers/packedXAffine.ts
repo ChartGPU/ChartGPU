@@ -4,11 +4,12 @@ import { DEFAULT_LOG_BASE, normalizeLogBase } from '../utils/scales';
 /**
  * Clip affine for buffers packed as `x' = x - xOffset` (time-axis Float32 safety).
  *
- * Must sample near `xOffset` — `computeClipAffineFromScale(0,1)` then `bx + ax*xOffset`
- * loses digits when domain is ~1e12 epoch-ms (catastrophic cancellation). Same contract as
- * candlestick packing-origin affine.
+ * Evaluate the intercept at `xOffset` — computing `bx + ax*xOffset` from an
+ * absolute epoch-ms coordinate loses precision. Derive the linear slope directly
+ * from the domain and range spans; a unit probe at `xOffset` loses precision when
+ * the packing origin is far outside a narrow visible zoom window.
  *
- * clipX = ax * x' + b  with  b = scale(xOffset), ax = scale(xOffset+δ) - scale(xOffset) for δ=1.
+ * clipX = ax * x' + b, with b = scale(xOffset) and ax = rangeSpan / domainSpan.
  *
  * **Log X:** packing is invalid under log projection (log of offset-relative x is wrong).
  * Callers must pass `xOffset === 0` for log X; this helper falls back to
@@ -24,15 +25,13 @@ export function computePackedXAffineFromScale(
   }
   const origin = Number.isFinite(xOffset) ? xOffset : 0;
   const p0 = scale.scale(origin);
-  // Unit probe: for linear scales equals (rangeSpan/domainSpan); stays exact near origin.
-  const p1 = scale.scale(origin + 1);
   if (!Number.isFinite(p0)) {
     return { a: 0, b: 0 };
   }
-  if (!Number.isFinite(p1)) {
-    return { a: 0, b: p0 };
-  }
-  const a = p1 - p0;
+  const domain = scale.getDomain();
+  const range = scale.getRange();
+  const domainSpan = domain.max - domain.min;
+  const a = domainSpan === 0 ? 0 : (range.max - range.min) / domainSpan;
   return { a: Number.isFinite(a) ? a : 0, b: p0 };
 }
 
