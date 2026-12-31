@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Line Width - ChartGPU</title>
+  <style>
+    body { margin: 0; padding: 20px; background: #0a0a0a; color: #e0e0e0; font-family: system-ui, sans-serif; }
+    main { max-width: 1000px; margin: auto; }
+    a { color: #a4d8ff; }
+    .chart { height: 480px; border: 1px solid #333; border-radius: 12px; overflow: hidden; }
+    #error { color: #ffb4b4; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <main>
+    <a href="../index.html">Back to examples</a>
+    <h1>Line Width</h1>
+    <p>Identical horizontal and sloped segments at 1, 2 and 6 CSS pixels, in opaque and semi-transparent series. MSAA is disabled to isolate the line shader's antialiasing.</p>
+    <div id="chart" class="chart"></div>
+    <p id="status" role="status">Loading…</p>
+    <pre id="error"></pre>
+  </main>
+  <script type="module" src="./main.ts"></script>
+</body>
+</html>

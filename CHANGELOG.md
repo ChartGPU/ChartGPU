@@ -54,6 +54,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Line width antialiasing** — Center the AA transitions on the nominal edges of standard line quads so thin strokes at the requested CSS-pixel width no longer lose coverage. Dense hairline draw mode is unchanged.
+
 - **Performance metrics memory reporting** - `getPerformanceMetrics().memory` no longer returns hardcoded zeros. `used` / `peak` / `allocated` now count the GPU buffers ChartGPU allocates through its tracked paths (DataStore series and y-channel buffers, uniform buffers, stream-buffer slots), keyed per `GPUDevice`; `used` decreases when tracked series/stream buffers are destroyed and `peak` keeps the high-water mark. Renderer uniform buffers remain counted after renderer dispose, and buffers the renderers create directly on the device plus textures are not tracked, so the values are estimates of GPU memory use, not device totals. `gpuTiming.gpuTime` remains `0` with `enabled: false` — GPU timestamp-query is not implemented; check `getPerformanceCapabilities().gpuTimingSupported`. Docs: `docs/api/options.md` Performance Metrics Types.
 
 ## [0.2.5] - 2026-02-10
